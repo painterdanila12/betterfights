@@ -36,7 +36,13 @@ build/betterfights-server --port 4517 --min-players 2 --bots 3 --password-file p
 
 Пароль матча необязателен. Он, как и весь обмен с сервером, идёт без шифрования, поэтому не используй пароль от чего-то важного.
 
-## Запуск
+## Скачать
+
+Готовое приложение лежит в [релизах](https://github.com/painterdanila12/betterfights/releases/latest): скачай `BetterFights.zip`, распакуй и перенеси в «Программы». Нужны Mac на Apple Silicon и macOS 14 или новее.
+
+Приложение не подписано платным сертификатом Apple, поэтому при первом запуске macOS его остановит. Открой «Системные настройки» → «Конфиденциальность и безопасность», внизу нажми «Всё равно открыть». Это нужно один раз.
+
+## Собрать самому
 
 Нужны Mac на Apple Silicon, macOS 14 или новее и Command Line Tools (`xcode-select --install`).
 
@@ -103,3 +109,7 @@ make test   # проверки ядра, сервера и сети
 build/BetterFights.app/Contents/MacOS/BetterFights --screenshot shot.png
 build/BetterFights.app/Contents/MacOS/BetterFights --screenshot-match match.png
 ```
+
+## Лицензия
+
+[MIT](LICENSE)

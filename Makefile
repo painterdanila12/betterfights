@@ -18,7 +18,7 @@ MAC   := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/mac/*.cpp)) \
          $(patsubst src/%.mm,build/obj/%.o,$(wildcard src/mac/*.mm))
 TESTS := build/test_core build/test_match
 
-.PHONY: all run server tests test clean
+.PHONY: all run server tests test release clean
 ifeq ($(UNAME),Darwin)
 all: $(BIN) server
 else
@@ -31,10 +31,10 @@ run: all
 server: build/betterfights-server
 tests: $(TESTS)
 
-$(BIN): $(CORE) $(SERVE) $(MAC) src/mac/Info.plist shaders/world.metal
+$(BIN): $(CORE) $(SERVE) $(MAC) src/mac/Info.plist shaders/world.metal LICENSE
 	@mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp src/mac/Info.plist $(APP)/Contents/
-	cp shaders/world.metal $(APP)/Contents/Resources/
+	cp shaders/world.metal LICENSE $(APP)/Contents/Resources/
 	$(CXX) $(FLAGS) $(CORE) $(SERVE) $(MAC) $(LIBS) -o $@
 	codesign --force --sign - $(APP)
 
@@ -55,6 +55,11 @@ build/test_%: tests/test_%.cpp $(CORE) $(SERVE)
 test: tests
 	./build/test_core
 	./build/test_match
+
+# Архив приложения для релиза на GitHub.
+release: all
+	rm -f build/BetterFights.zip
+	ditto -c -k --keepParent $(APP) build/BetterFights.zip
 
 clean:
 	rm -rf build
