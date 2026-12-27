@@ -46,6 +46,8 @@ docker run -d --name betterfights --restart unless-stopped \
   betterfights-server --bots 3
 ```
 
+Пошаговая установка на свой сервер с паролем описана в [docs/deploy.md](docs/deploy.md).
+
 Без Docker хватит `g++` и `make`: команда `make server` соберёт `build/betterfights-server`. Игроки подключаются по адресу сервера, TCP-порт 4517 должен быть открыт.
 
 Пароль матча необязателен. Он, как и весь обмен с сервером, идёт без шифрования, поэтому не используй пароль от чего-то важного.
