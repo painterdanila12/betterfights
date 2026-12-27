@@ -71,7 +71,10 @@ NSString* savePath() {
                                                 appropriateForURL:nil
                                                            create:YES
                                                             error:nil];
-    folder = [folder URLByAppendingPathComponent:@"VoxelGame"];
+    // Раньше игра называлась VoxelGame: забираем мир оттуда. Готовую папку перенос не затрёт.
+    NSURL* old = [folder URLByAppendingPathComponent:@"VoxelGame"];
+    folder = [folder URLByAppendingPathComponent:@"BetterFights"];
+    [NSFileManager.defaultManager moveItemAtURL:old toURL:folder error:nil];
     [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
     return [folder URLByAppendingPathComponent:@"flat.world"].path;
 }
@@ -417,7 +420,7 @@ struct Session {
     if (start - _statsTime >= 0.5) {
         const RenderStats& s = _renderer->stats();
         self.window.title = [NSString
-            stringWithFormat:@"Voxel Game   %s   %.0f FPS   CPU %.2f мс   GPU %.2f мс   чанки %d/%d   грани %llu   %.0f %.0f %.0f%@",
+            stringWithFormat:@"BetterFights   %s   %.0f FPS   CPU %.2f мс   GPU %.2f мс   чанки %d/%d   грани %llu   %.0f %.0f %.0f%@",
                              itemName(_game->hotbar[_game->slot]), _frames / (start - _statsTime), _cpuSum / _frames * 1000, _gpuMs->load(),
                              s.chunksDrawn, s.chunksTotal, s.quadsDrawn, player.pos[0],
                              player.pos[1], player.pos[2], _game->creative() ? @"   творческий режим" : @""];
@@ -439,6 +442,9 @@ struct Session {
 // Стартовое окно. Возвращает false, если выбрали выход.
 - (BOOL)ask:(NSString*)message into:(LaunchOptions&)o {
     NSUserDefaults* saved = NSUserDefaults.standardUserDefaults;
+    NSUserDefaults* old = [[NSUserDefaults alloc] initWithSuiteName:@"local.voxel-game"];  // прежнее имя игры
+    for (NSString* key in @[ @"name", @"address", @"bots" ])
+        if (![saved objectForKey:key] && [old objectForKey:key]) [saved setObject:[old objectForKey:key] forKey:key];
     NSTextField* name = [NSTextField textFieldWithString:[saved stringForKey:@"name"] ?: @"Игрок"];
     NSTextField* address = [NSTextField textFieldWithString:[saved stringForKey:@"address"] ?: @"127.0.0.1"];
     NSTextField* password = [NSSecureTextField textFieldWithString:@""];
@@ -457,7 +463,7 @@ struct Session {
     grid.frame = NSMakeRect(0, 0, grid.fittingSize.width, grid.fittingSize.height);
 
     NSAlert* alert = [NSAlert new];
-    alert.messageText = @"Voxel Game";
+    alert.messageText = @"BetterFights";
     alert.informativeText = message;
     alert.accessoryView = grid;
     [alert addButtonWithTitle:@"Подключиться"];
@@ -513,7 +519,7 @@ struct Session {
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
     _window.releasedWhenClosed = NO;
-    _window.title = @"Voxel Game";
+    _window.title = @"BetterFights";
     _window.contentMinSize = NSMakeSize(960, 700);
     _window.acceptsMouseMovedEvents = YES;
     _window.contentView = view;
@@ -726,7 +732,7 @@ int main(int argc, const char* argv[]) {
         NSMenu* bar = [NSMenu new];
         NSMenuItem* item = [bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
         NSMenu* menu = [NSMenu new];
-        [menu addItemWithTitle:@"Завершить Voxel Game" action:@selector(terminate:) keyEquivalent:@"q"];
+        [menu addItemWithTitle:@"Завершить BetterFights" action:@selector(terminate:) keyEquivalent:@"q"];
         item.submenu = menu;
         app.mainMenu = bar;
         AppDelegate* delegate = [AppDelegate new];

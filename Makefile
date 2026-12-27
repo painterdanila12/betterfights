@@ -7,8 +7,8 @@ else
 FLAGS += -pthread
 endif
 
-APP   := build/VoxelGame.app
-BIN   := $(APP)/Contents/MacOS/VoxelGame
+APP   := build/BetterFights.app
+BIN   := $(APP)/Contents/MacOS/BetterFights
 LIBS  := -framework Cocoa -framework Metal -framework MetalKit -framework QuartzCore \
          -framework CoreText -framework AVFAudio -framework ImageIO -framework UniformTypeIdentifiers
 
@@ -28,7 +28,7 @@ endif
 run: all
 	open $(APP)
 
-server: build/voxel-server
+server: build/betterfights-server
 tests: $(TESTS)
 
 $(BIN): $(CORE) $(SERVE) $(MAC) src/mac/Info.plist shaders/world.metal
@@ -38,7 +38,7 @@ $(BIN): $(CORE) $(SERVE) $(MAC) src/mac/Info.plist shaders/world.metal
 	$(CXX) $(FLAGS) $(CORE) $(SERVE) $(MAC) $(LIBS) -o $@
 	codesign --force --sign - $(APP)
 
-build/voxel-server: $(CORE) $(SERVE) build/obj/server/main.o
+build/betterfights-server: $(CORE) $(SERVE) build/obj/server/main.o
 	$(CXX) $(FLAGS) $^ -o $@
 
 build/obj/%.o: src/%.cpp

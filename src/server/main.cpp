@@ -23,7 +23,7 @@ int main(int argc, char** argv) {
             std::ifstream file(argv[++i]);
             if (!std::getline(file, config.password)) return std::fprintf(stderr, "Не читается файл с паролем\n"), 1;
         }
-        else return std::printf("voxel-server [--port 4517] [--min-players 2] [--bots 0] [--password-file файл]\n"), 1;
+        else return std::printf("betterfights-server [--port 4517] [--min-players 2] [--bots 0] [--password-file файл]\n"), 1;
     }
     std::signal(SIGINT, [](int) { stopping = true; });
     std::signal(SIGTERM, [](int) { stopping = true; });

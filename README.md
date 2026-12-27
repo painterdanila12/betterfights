@@ -1,6 +1,6 @@
-# Voxel Game
+# BetterFights
 
-Своя воксельная игра для Mac на C++20 и Metal, без готового движка. Название рабочее.
+Своя воксельная игра для Mac на C++20 и Metal, без готового движка.
 
 ![Матч «Маяки»](docs/match.png)
 
@@ -31,7 +31,7 @@
 
 ```sh
 make server
-build/voxel-server --port 4517 --min-players 2 --bots 3 --password-file password.txt
+build/betterfights-server --port 4517 --min-players 2 --bots 3 --password-file password.txt
 ```
 
 Пароль матча необязателен. Он, как и весь обмен с сервером, идёт без шифрования, поэтому не используй пароль от чего-то важного.
@@ -100,6 +100,6 @@ make test   # проверки ядра, сервера и сети
 Картинка без окна и замер времени кадра:
 
 ```sh
-build/VoxelGame.app/Contents/MacOS/VoxelGame --screenshot shot.png
-build/VoxelGame.app/Contents/MacOS/VoxelGame --screenshot-match match.png
+build/BetterFights.app/Contents/MacOS/BetterFights --screenshot shot.png
+build/BetterFights.app/Contents/MacOS/BetterFights --screenshot-match match.png
 ```
