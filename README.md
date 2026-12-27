@@ -34,6 +34,20 @@ make server
 build/betterfights-server --port 4517 --min-players 2 --bots 3 --password-file password.txt
 ```
 
+### Сервер на Linux
+
+Проверен на Debian 13, x86_64 и ARM. Нужен Docker:
+
+```sh
+docker build -t betterfights-server .
+docker run -d --name betterfights --restart unless-stopped \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --memory 128m --pids-limit 64 -p 4517:4517 \
+  betterfights-server --bots 3
+```
+
+Без Docker хватит `g++` и `make`: команда `make server` соберёт `build/betterfights-server`. Игроки подключаются по адресу сервера, TCP-порт 4517 должен быть открыт.
+
 Пароль матча необязателен. Он, как и весь обмен с сервером, идёт без шифрования, поэтому не используй пароль от чего-то важного.
 
 ## Скачать
