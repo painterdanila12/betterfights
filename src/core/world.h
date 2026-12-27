@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <mutex>
 #include <utility>
 #include <unordered_map>
@@ -11,13 +12,25 @@
 struct FinishedMesh {
     ChunkPos pos;
     std::vector<Quad> quads;
+    uint64_t version = 0;
+};
+
+struct BlockEdit {
+    int x, y, z;
+    Block block;
+};
+
+struct WorldOptions {
+    std::function<ChunkRef(ChunkPos)> generate;  // пусто: плоский мир
+    bool openBottom = false;                     // внизу пустота, а не дно
+    bool meshes = true;                          // серверу меши не нужны
 };
 
 // Бесконечный по горизонтали мир. Все публичные методы вызываются из главного
 // потока; генерация и сборка мешей идут в пуле потоков.
 class World {
 public:
-    explicit World(int viewRadius, unsigned threads = 0);
+    explicit World(int viewRadius, unsigned threads = 0, WorldOptions options = {});
 
     // Загружает чанки вокруг точки, ближние первыми, и выгружает дальние.
     void update(double x, double z);
@@ -29,6 +42,12 @@ public:
     bool isLoaded(int x, int y, int z) const;
     Block blockAt(int x, int y, int z) const;
 
+    // Меняет блок и сразу пересобирает меши, которых это касается (около 0,1 мс на чанк).
+    // Нижний слой и незагруженные чанки менять нельзя: вернёт false.
+    bool setBlock(int x, int y, int z, Block block);
+    // То же для многих блоков: каждый меш пересобирается один раз.
+    void setBlocks(const std::vector<BlockEdit>& edits);
+
     bool idle() const { return inFlight_ == 0 && !dirty_; }
     int viewRadius() const { return radius_; }
 
@@ -37,6 +56,8 @@ private:
         ChunkRef blocks;
         bool generated = false;
         bool meshed = false;  // сборка меша запрошена или закончена
+        bool edited = false;
+        uint64_t version = 0;  // какой меш ждём; более старые отбрасываем
     };
     struct Generated {
         ChunkPos pos;
@@ -46,15 +67,22 @@ private:
     void collect();
     void unloadFar();
     void schedule();
-    bool tryMesh(ChunkPos pos, Entry& entry);
+    void tryMesh(ChunkPos pos, Entry& entry);
+    bool gather(ChunkPos pos, const Entry& entry, MeshInput& in) const;
+    void remesh(ChunkPos pos);
+    bool edit(const BlockEdit& e, std::vector<ChunkPos>& touched);
 
     int radius_;
+    WorldOptions options_;
     ChunkPos center_{};
     bool started_ = false;
     bool dirty_ = true;
     int inFlight_ = 0;
     std::vector<ChunkPos> order_;  // смещения от центра, ближние первыми
     std::unordered_map<ChunkPos, Entry, ChunkPosHash> chunks_;
+    // Изменённые чанки, которые сейчас выгружены. Живут до выхода из игры.
+    std::unordered_map<ChunkPos, ChunkRef, ChunkPosHash> edited_;
+    uint64_t lastVersion_ = 0;
     std::vector<FinishedMesh> ready_;
     std::vector<ChunkPos> unloaded_;
 

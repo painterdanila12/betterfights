@@ -1,40 +1,62 @@
+UNAME := $(shell uname)
+FLAGS := -std=c++20 -O3 -Wall -Wextra -Wno-unused-parameter
+ifeq ($(UNAME),Darwin)
+CXX   := clang++
+FLAGS += -flto -mcpu=apple-m1 -mmacosx-version-min=14.0
+else
+FLAGS += -pthread
+endif
+
 APP   := build/VoxelGame.app
 BIN   := $(APP)/Contents/MacOS/VoxelGame
-FLAGS := -std=c++20 -O3 -flto -mcpu=apple-m1 -mmacosx-version-min=14.0 -Wall -Wextra -Wno-unused-parameter
 LIBS  := -framework Cocoa -framework Metal -framework MetalKit -framework QuartzCore \
-         -framework ImageIO -framework UniformTypeIdentifiers
+         -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers
 
 CORE  := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/core/*.cpp))
-MAC   := $(patsubst src/%.mm,build/obj/%.o,$(wildcard src/mac/*.mm))
+SERVE := build/obj/server/server.o
+MAC   := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/mac/*.cpp)) \
+         $(patsubst src/%.mm,build/obj/%.o,$(wildcard src/mac/*.mm))
+TESTS := build/test_core build/test_match
 
-.PHONY: all run test clean
-all: $(BIN)
+.PHONY: all run server tests test clean
+ifeq ($(UNAME),Darwin)
+all: $(BIN) server
+else
+all: server
+endif
 
 run: all
 	open $(APP)
 
-$(BIN): $(CORE) $(MAC) src/mac/Info.plist shaders/world.metal
+server: build/voxel-server
+tests: $(TESTS)
+
+$(BIN): $(CORE) $(SERVE) $(MAC) src/mac/Info.plist shaders/world.metal
 	@mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp src/mac/Info.plist $(APP)/Contents/
 	cp shaders/world.metal $(APP)/Contents/Resources/
-	clang++ $(FLAGS) $(CORE) $(MAC) $(LIBS) -o $@
+	$(CXX) $(FLAGS) $(CORE) $(SERVE) $(MAC) $(LIBS) -o $@
 	codesign --force --sign - $(APP)
+
+build/voxel-server: $(CORE) $(SERVE) build/obj/server/main.o
+	$(CXX) $(FLAGS) $^ -o $@
 
 build/obj/%.o: src/%.cpp
 	@mkdir -p $(@D)
-	clang++ $(FLAGS) -MMD -c $< -o $@
+	$(CXX) $(FLAGS) -MMD -c $< -o $@
 
 build/obj/%.o: src/%.mm
 	@mkdir -p $(@D)
-	clang++ $(FLAGS) -fobjc-arc -MMD -c $< -o $@
+	$(CXX) $(FLAGS) -fobjc-arc -MMD -c $< -o $@
 
-build/test: tests/test_core.cpp $(CORE)
-	clang++ $(FLAGS) $^ -o $@
+build/test_%: tests/test_%.cpp $(CORE) $(SERVE)
+	$(CXX) $(FLAGS) $^ -o $@
 
-test: build/test
-	./build/test
+test: tests
+	./build/test_core
+	./build/test_match
 
 clean:
 	rm -rf build
 
--include $(CORE:.o=.d) $(MAC:.o=.d)
+-include $(CORE:.o=.d) $(SERVE:.o=.d) $(MAC:.o=.d) build/obj/server/main.d

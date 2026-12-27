@@ -24,6 +24,19 @@ constant float3 kPalette[] = {
     float3(0.72, 0.52, 0.36),   // глина
     float3(0.27, 0.56, 0.50),   // мох
     float3(0.90, 0.55, 0.42),   // коралловый песок
+    float3(0.93, 0.90, 0.82),   // мел
+    float3(0.86, 0.62, 0.24),   // янтарное дерево
+    float3(0.27, 0.40, 0.60),   // войлок
+    float3(0.68, 0.29, 0.32),   // кирпич
+    float3(0.88, 0.80, 0.50),   // солома
+    float3(0.93, 0.68, 0.30),   // войлок команд
+    float3(0.33, 0.54, 0.76),
+    float3(0.42, 0.66, 0.40),
+    float3(0.76, 0.34, 0.45),
+    float3(1.00, 0.78, 0.36),   // маяки команд
+    float3(0.45, 0.72, 1.00),
+    float3(0.56, 0.88, 0.50),
+    float3(1.00, 0.46, 0.60),
 };
 
 static float3 skyColor(float3 dir, float3 sun) {
@@ -104,12 +117,154 @@ fragment float4 blockFragment(BlockOut in [[stage_in]], constant Frame& f [[buff
     float edge = min(min(t.x, 1.0 - t.x), min(t.y, 1.0 - t.y));
     shade *= 1.0 - 0.16 * detail * (1.0 - smoothstep(0.0, 0.05 + px, edge));
 
-    float light = 0.52 + 0.12 * n.y + 0.50 * saturate(dot(n, f.sun.xyz));
-    float3 color = kPalette[min(in.block, 5u)] * shade * light;
+    float light = 0.66 + 0.08 * n.y + 0.42 * saturate(dot(n, f.sun.xyz));
+    float3 color = kPalette[min(in.block, 18u)] * shade * (in.block >= 15u ? 1.15 : light);
 
     float dist = length(in.rel);
     float fog = smoothstep(0.35, 1.0, dist / f.sun.w);
     float3 dir = in.rel / dist;
     color = mix(color, skyColor(normalize(float3(dir.x, max(dir.y, 0.0), dir.z)), f.sun.xyz), fog);
     return float4(color, 1);
+}
+
+// Рамка вокруг блока под прицелом и ход ломания.
+struct Target {
+    float4 offset;  // xyz: угол блока относительно камеры, w: прогресс от 0 до 1
+};
+
+struct TargetOut {
+    float4 pos [[position]];
+    float3 local;
+    uint axis [[flat]];
+};
+
+vertex TargetOut targetVertex(uint id [[vertex_id]],
+                              constant Frame& f [[buffer(0)]],
+                              constant Target& t [[buffer(1)]]) {
+    constexpr uint corners[6] = {0, 1, 2, 0, 2, 3};
+    uint face = id / 6, corner = corners[id % 6];
+    uint d = face >> 1;
+    float3 p = 0;
+    p[d] = (face & 1) ? 0.0 : 1.0;
+    p[(d + 1) % 3] = (corner == 1 || corner == 2) ? 1.0 : 0.0;
+    p[(d + 2) % 3] = corner >= 2 ? 1.0 : 0.0;
+    TargetOut out;
+    out.pos = f.viewProj * float4((p - 0.5) * 1.004 + 0.5 + t.offset.xyz, 1);
+    out.local = p;
+    out.axis = d;
+    return out;
+}
+
+fragment float4 targetFragment(TargetOut in [[stage_in]], constant Target& t [[buffer(1)]]) {
+    float2 uv = float2(in.local[(in.axis + 1) % 3], in.local[(in.axis + 2) % 3]);
+    float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    float px = max(fwidth(uv.x), fwidth(uv.y));
+    float alpha = 0.65 * (1.0 - smoothstep(0.012, 0.012 + px, edge));
+
+    // Ломание идёт десятью ступенями: ромбики растут, пока не закроют грань.
+    if (t.offset.w > 0) {
+        float stage = floor(t.offset.w * 10.0 + 1.0) / 10.0;
+        float2 g = abs(fract(uv * 4.0) - 0.5);
+        float size = g.x + g.y;
+        float limit = stage * 0.75;
+        alpha = max(alpha, 0.5 * (1.0 - smoothstep(limit - px * 4.0, limit, size)));
+    }
+    return float4(0.08, 0.09, 0.11, alpha);
+}
+
+// Прицел и панель: прямоугольники со скруглением, размеры в пикселях.
+struct HudItem {
+    float4 rect;    // центр и половина размера, y вверх
+    float4 color;   // если block не ноль, цвет берётся из палитры
+    float radius;
+    uint block;
+    float2 screen;
+};
+
+struct HudOut {
+    float4 pos [[position]];
+    float2 local;
+    uint item [[flat]];
+};
+
+vertex HudOut hudVertex(uint id [[vertex_id]], uint item [[instance_id]],
+                        constant HudItem* items [[buffer(0)]]) {
+    constant HudItem& h = items[item];
+    float2 c = float2(id & 1, id >> 1) * 2.0 - 1.0;
+    float2 local = c * (h.rect.zw + 1.0);
+    return {float4((h.rect.xy + local) / h.screen * 2.0 - 1.0, 0, 1), local, item};
+}
+
+fragment float4 hudFragment(HudOut in [[stage_in]], constant HudItem* items [[buffer(0)]]) {
+    constant HudItem& h = items[in.item];
+    float2 q = abs(in.local) - h.rect.zw + h.radius;
+    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - h.radius;
+    float3 color = h.block ? kPalette[min(h.block, 18u)] : h.color.rgb;
+    return float4(color, h.color.a * saturate(0.5 - dist));
+}
+
+// Коробки: части персонажей и парящие ресурсы.
+struct BoxItem {
+    float4 center;  // относительно камеры, w: поворот вокруг вертикали
+    float4 half_;   // половина размера, w: собственное свечение
+    float4 color;
+};
+
+struct BoxOut {
+    float4 pos [[position]];
+    float3 normal;
+    float4 color;
+};
+
+vertex BoxOut boxVertex(uint id [[vertex_id]], uint item [[instance_id]],
+                        constant Frame& f [[buffer(0)]], const device BoxItem* boxes [[buffer(1)]]) {
+    constexpr uint corners[6] = {0, 1, 2, 0, 2, 3};
+    uint face = id / 6, corner = corners[id % 6];
+    uint d = face >> 1;
+    float3 p = 0, n = 0;
+    n[d] = (face & 1) ? -1.0 : 1.0;
+    p[d] = n[d];
+    p[(d + 1) % 3] = (corner == 1 || corner == 2) ? 1.0 : -1.0;
+    p[(d + 2) % 3] = corner >= 2 ? 1.0 : -1.0;
+    BoxItem b = boxes[item];
+    p *= b.half_.xyz;
+    float s = sin(b.center.w), c = cos(b.center.w);
+    float3x3 turn = float3x3(float3(c, 0, s), float3(0, 1, 0), float3(-s, 0, c));
+    BoxOut out;
+    out.pos = f.viewProj * float4(turn * p + b.center.xyz, 1);
+    out.normal = turn * n;
+    out.color = float4(b.color.rgb, b.half_.w);
+    return out;
+}
+
+fragment float4 boxFragment(BoxOut in [[stage_in]], constant Frame& f [[buffer(0)]]) {
+    float light = 0.66 + 0.08 * in.normal.y + 0.42 * saturate(dot(in.normal, f.sun.xyz));
+    return float4(in.color.rgb * mix(light, 1.1, in.color.a), 1);
+}
+
+struct GlyphItem {
+    float4 rect;
+    float4 uv;
+    float4 color;
+    float2 screen;
+    float2 unused;
+};
+
+struct GlyphOut {
+    float4 pos [[position]];
+    float2 uv;
+    float4 color [[flat]];
+};
+
+vertex GlyphOut textVertex(uint id [[vertex_id]], uint item [[instance_id]],
+                           const device GlyphItem* glyphs [[buffer(0)]]) {
+    GlyphItem g = glyphs[item];
+    float2 c = float2(id & 1, id >> 1);
+    float2 p = (g.rect.xy + c * g.rect.zw) / g.screen * 2.0 - 1.0;
+    return {float4(p, 0, 1), float2(g.uv.x + c.x * g.uv.z, g.uv.y + (1.0 - c.y) * g.uv.w), g.color};
+}
+
+fragment float4 textFragment(GlyphOut in [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
+    constexpr sampler s(filter::linear);
+    return float4(in.color.rgb, in.color.a * atlas.sample(s, in.uv).r);
 }

@@ -8,8 +8,9 @@ float hash(int x, int z) {
     h = (h ^ (h >> 13)) * 1274126177u;
     return float((h ^ (h >> 16)) & 0xFFFFFF) / float(0xFFFFFF);
 }
+}  // namespace
 
-float noise(float x, float z) {
+float valueNoise(float x, float z) {
     const float fx = std::floor(x), fz = std::floor(z);
     const int ix = int(fx), iz = int(fz);
     float tx = x - fx, tz = z - fz;
@@ -19,7 +20,6 @@ float noise(float x, float z) {
     const float b = std::lerp(hash(ix, iz + 1), hash(ix + 1, iz + 1), tx);
     return std::lerp(a, b, tz);
 }
-}  // namespace
 
 ChunkRef generateChunk(ChunkPos pos) {
     const int baseY = pos.y * kChunkSize;
@@ -29,7 +29,7 @@ ChunkRef generateChunk(ChunkPos pos) {
     for (int z = 0; z < kChunkSize; ++z) {
         for (int x = 0; x < kChunkSize; ++x) {
             const float wx = float(pos.x * kChunkSize + x), wz = float(pos.z * kChunkSize + z);
-            const float n = noise(wx / 23.f, wz / 23.f) * 0.75f + noise(wx / 7.f, wz / 7.f) * 0.25f;
+            const float n = valueNoise(wx / 23.f, wz / 23.f) * 0.75f + valueNoise(wx / 7.f, wz / 7.f) * 0.25f;
             const Block top = n > 0.68f ? blocks::Coral : blocks::Moss;
             for (int y = 0; y < kChunkSize && baseY + y < kGroundY; ++y) {
                 const int wy = baseY + y;
