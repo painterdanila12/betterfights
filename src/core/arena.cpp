@@ -9,11 +9,6 @@ namespace {
 constexpr int kDirX[kTeams] = {1, 0, -1, 0}, kDirZ[kTeams] = {0, 1, 0, -1};
 constexpr int kTop = kArenaGround - 1;
 
-// Точка острова команды: along от центра карты, side вбок.
-Spot onIsland(int team, int along, int side) {
-    return {kDirX[team] * along - kDirZ[team] * side, kArenaGround, kDirZ[team] * along + kDirX[team] * side};
-}
-
 struct Island {
     int x, z;
     float radius;
@@ -24,17 +19,20 @@ constexpr Island kIslands[] = {{54, 0, 13},  {0, 54, 13},   {-54, 0, 13},  {0, -
 bool same(Spot s, int x, int y, int z) { return s.x == x && s.y == y && s.z == z; }
 }  // namespace
 
-Spot teamBeacon(int t) { return onIsland(t, 47, 0); }
-Spot teamSpawn(int t) { return onIsland(t, 56, 0); }
-Spot teamShop(int t) { return onIsland(t, 55, 6); }
+Spot teamPoint(int team, int along, int side) {
+    return {kDirX[team] * along - kDirZ[team] * side, kArenaGround, kDirZ[team] * along + kDirX[team] * side};
+}
+Spot teamBeacon(int t) { return teamPoint(t, 47, 0); }
+Spot teamSpawn(int t) { return teamPoint(t, 56, 0); }
+Spot teamShop(int t) { return teamPoint(t, 55, 6); }
 float teamYaw(int t) { return std::atan2(float(-kDirX[t]), float(kDirZ[t])); }
 
 const std::vector<GeneratorSpot>& arenaGenerators() {
     static const std::vector<GeneratorSpot> list = [] {
         std::vector<GeneratorSpot> v;
         for (int t = 0; t < kTeams; ++t) {
-            v.push_back({onIsland(t, 62, -2), Copper, t, 20, 48});
-            v.push_back({onIsland(t, 62, 2), Brass, t, 120, 12});
+            v.push_back({teamPoint(t, 62, -2), Copper, t, 20, 48});
+            v.push_back({teamPoint(t, 62, 2), Brass, t, 120, 12});
         }
         for (int i = 5; i < 9; ++i) v.push_back({{kIslands[i].x, kArenaGround, kIslands[i].z}, Opal, -1, 600, 4});
         v.push_back({{5, kArenaGround, 5}, Ruby, -1, 1100, 3});

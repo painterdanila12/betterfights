@@ -2,10 +2,12 @@
 #include <cmath>
 #include <cstdio>
 #include <set>
+#include <unistd.h>
 #include <thread>
 
 #include "../src/core/generator.h"
 #include "../src/core/game.h"
+#include "../src/core/save.h"
 #include "../src/core/world.h"
 
 static int failures = 0;
@@ -235,12 +237,39 @@ static void testPlacing() {
     CHECK(w.blockAt(0, kGroundY, -2) == blocks::Slate);
 }
 
+static void testSave() {
+    const std::string path = "build/test.world";
+    {
+        World w(2);
+        load(w, 0, 0);
+        w.setBlock(3, kGroundY, -7, blocks::Amber);
+        w.setBlock(100, kGroundY + 20, 0, blocks::Brick);  // не загружен
+        Player p;
+        p.teleport(4.5, 20, -3.5);
+        CHECK(saveWorld(path, w, p));
+    }
+    World w(2);
+    Player p;
+    CHECK(loadWorld(path, w, p));
+    CHECK(p.pos[0] == 4.5 && p.pos[2] == -3.5);
+    load(w, 0, 0);
+    CHECK(w.blockAt(3, kGroundY, -7) == blocks::Amber);
+    CHECK(isSolid(w.blockAt(3, kGroundY - 1, -7)));
+    // Обрезанный файл не загружается.
+    std::FILE* f = std::fopen(path.c_str(), "r+");
+    CHECK(f && ftruncate(fileno(f), 200) == 0);
+    std::fclose(f);
+    World broken(2);
+    CHECK(!loadWorld(path, broken, p) && broken.editedChunks().empty());
+}
+
 int main() {
     testMesher();
     testWorld();
     testPlayer();
     testBreaking();
     testPlacing();
+    testSave();
 
     MeshInput in{generateChunk({0, 0, 0}), {}};
     std::vector<Quad> q;

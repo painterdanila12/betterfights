@@ -24,6 +24,8 @@ struct GeneratorSpot {
     int limit;
 };
 
+// Точка острова команды: along от центра карты, side вбок.
+Spot teamPoint(int team, int along, int side);
 Spot teamBeacon(int team);
 Spot teamSpawn(int team);
 Spot teamShop(int team);

@@ -13,6 +13,7 @@ constexpr int kBeaconsOut = 20 * 60 * kSecond, kDraw = 30 * 60 * kSecond;
 constexpr size_t kMaxClients = 32, kMaxClientMessage = 256;
 constexpr int kMaxMessagesPerTick = 60;
 constexpr float kMaxHealth = 20;
+constexpr int kFuse = 40;
 constexpr float kArmor[3] = {0.80f, 0.60f, 0.42f};  // какая доля урона проходит
 
 double eyeDistance(const double pos[3], double x, double y, double z) {
@@ -22,17 +23,22 @@ double toSpot(const double pos[3], Spot s) {
     return std::sqrt(std::pow(pos[0] - s.x - 0.5, 2) + std::pow(pos[1] - s.y, 2) + std::pow(pos[2] - s.z - 0.5, 2));
 }
 
-// Имя видят все: убираем управляющие символы и режем по границе буквы.
-std::string cleanName(const std::string& raw) {
+// Текст увидят все: убираем управляющие символы и режем по границе буквы.
+std::string cleanText(const std::string& raw, size_t limit) {
     std::string out;
     for (const char ch : raw)
         if (uint8_t(ch) >= 32 && ch != 127) out += ch;
-    if (out.size() > 24) {
-        size_t n = 24;
+    if (out.size() > limit) {
+        size_t n = limit;
         while (n > 0 && (uint8_t(out[n]) & 0xC0) == 0x80) --n;
         out.resize(n);
     }
-    return out.find_first_not_of(' ') == std::string::npos ? "Игрок" : out;
+    return out.find_first_not_of(' ') == std::string::npos ? "" : out;
+}
+
+std::string cleanName(const std::string& raw) {
+    const std::string name = cleanText(raw, 24);
+    return name.empty() ? "Игрок" : name;
 }
 }  // namespace
 
@@ -43,6 +49,7 @@ bool Server::start(std::string& error) {
         world_->update(0, 0);
         std::this_thread::sleep_for(std::chrono::microseconds(200));
     } while (!world_->idle());
+    addBots();
     toWaiting();
     return true;
 }
@@ -87,7 +94,9 @@ void Server::tick() {
     std::vector<uint8_t> message;
     for (size_t i = 0; i < clients_.size(); ++i) {
         Client& c = *clients_[i];
+        if (c.bot) continue;
         c.moveBudget = std::min(c.moveBudget + 1, 20);
+        c.chatBudget = std::min(c.chatBudget + 0.05, 3.0);
         c.conn->pump();
         for (int n = 0; n < kMaxMessagesPerTick && c.conn->next(message, kMaxClientMessage); ++n) handle(c, message);
         if (!c.joined && now_ - c.since > kHelloTimeout) c.conn->close();
@@ -96,7 +105,7 @@ void Server::tick() {
     const size_t before = clients_.size();
     std::vector<std::string> left;
     std::erase_if(clients_, [&](const auto& c) {
-        if (c->conn->open()) return false;
+        if (c->bot || c->conn->open()) return false;
         if (c->joined) left.push_back(c->name);
         return true;
     });
@@ -107,9 +116,11 @@ void Server::tick() {
     }
 
     const int joined = int(std::count_if(clients_.begin(), clients_.end(), [](auto& c) { return c->joined; }));
+    const int humans = int(std::count_if(clients_.begin(), clients_.end(), [](auto& c) { return c->joined && !c->bot; }));
+    if (!humans && phase_ != Phase::Waiting) toWaiting();  // ботам одним играть незачем
     switch (phase_) {
         case Phase::Waiting:
-            if (joined >= config_.minPlayers) phase_ = Phase::Countdown, phaseStart_ = now_, stateDirty_ = true;
+            if (humans && joined >= config_.minPlayers) phase_ = Phase::Countdown, phaseStart_ = now_, stateDirty_ = true;
             break;
         case Phase::Countdown:
             if (joined < config_.minPlayers) phase_ = Phase::Waiting, stateDirty_ = true;
@@ -128,6 +139,7 @@ void Server::tick() {
     if (stateDirty_ || now_ % kSecond == 0) sendState();
     if (stockDirty_) sendGenerators();
     sendPlayers();
+    sendEntities();
     for (auto& c : clients_) {
         if (c->joined && c->selfDirty) sendSelf(*c);
         c->conn->pump();
@@ -142,6 +154,11 @@ void Server::tickMatch() {
         notice("Все маяки погасли. Возрождений больше нет!");
     }
     if (time >= kDraw) return endMatch(-1);
+    for (size_t i = 0; i < clients_.size() && phase_ == Phase::Playing; ++i)
+        if (clients_[i]->bot) tickBot(*clients_[i]);
+    if (phase_ == Phase::Playing) tickEntities();
+    if (phase_ != Phase::Playing) return;
+    checkTraps();
 
     const auto& gens = arenaGenerators();
     for (size_t i = 0; i < gens.size(); ++i) {
@@ -158,6 +175,7 @@ void Server::tickMatch() {
             c->resources[g.resource] += stock_[i];
             c->selfDirty = stockDirty_ = true;
             stock_[i] = 0;
+            sound(Sound::Pickup, g.at.x + 0.5, g.at.y, g.at.z + 0.5, c->id);
             break;
         }
     }
@@ -166,6 +184,7 @@ void Server::tickMatch() {
         if (!c->joined || !c->inMatch) continue;
         if (c->life == Life::Dead && now_ >= c->respawnAt) spawn(*c);
         if (c->life != Life::Alive) continue;
+        if (c->slowUntil == now_) c->selfDirty = true;
         if (c->synced && c->pos[1] < 0) {
             kill(*c, "упал в пустоту");
             if (phase_ != Phase::Playing) return;
@@ -191,6 +210,7 @@ void Server::toWaiting() {
         if (w.data.size() > 60000 || i + 1 == keys.size()) broadcast(w), w = Writer(Msg::Blocks);
     }
     changed_.clear();
+    entities_.clear();
     stock_.assign(arenaGenerators().size(), 0);
     progress_.assign(arenaGenerators().size(), 0);
     for (Team& t : teams_) t = {};
@@ -205,6 +225,8 @@ void Server::startMatch() {
     phase_ = Phase::Playing;
     phaseStart_ = now_;
     for (Team& t : teams_) t = {};
+    for (auto& c : clients_)
+        if (c->bot) c->bot = std::make_unique<Bot>();
     // Делим заново: пока ждали, кто-то мог выйти, и команды перекосило.
     int n = 0;
     const int joined = int(std::count_if(clients_.begin(), clients_.end(), [](auto& c) { return c->joined; }));
@@ -244,6 +266,8 @@ void Server::endMatch(int winner) {
     phaseStart_ = now_;
     winner_ = winner;
     stateDirty_ = true;
+    entities_.clear();
+    sound(Sound::Win, 0.5, kArenaGround, 0.5);
     notice(winner < 0 ? "Ничья!" : std::string("Победа ") + kTeamPlural[winner] + "!");
 }
 
@@ -252,6 +276,7 @@ void Server::putOut(int t, const std::string& text) {
     stateDirty_ = true;
     const Spot s = teamBeacon(t);
     setBlock(s.x, s.y, s.z, blocks::Air);
+    sound(Sound::BeaconOut, s.x + 0.5, s.y + 0.5, s.z + 0.5);
     if (!text.empty()) notice(text);
 }
 
@@ -260,6 +285,7 @@ void Server::spawn(Client& c) {
     c.health = kMaxHealth;
     c.safeUntil = now_ + kSafe;
     c.fall = 0;
+    c.slowUntil = 0;
     c.selfDirty = true;
     if (phase_ == Phase::Playing && c.items[0] == items::None) give(c, items::Sword1, 1);
     if (phase_ == Phase::Waiting) {
@@ -281,6 +307,13 @@ void Server::teleport(Client& c, double x, double y, double z, float yaw) {
     c.pos[2] = z;
     c.yaw = yaw;
     c.fall = 0;
+    c.airTicks = 0;
+    std::copy(c.pos, c.pos + 3, c.groundPos);
+    if (c.bot) {
+        c.bot->body.teleport(x, y, z);
+        c.bot->body.yaw = yaw;
+        return;
+    }
     c.synced = false;
     ++c.teleport;
     c.conn->send(Writer(Msg::Teleport).put(c.teleport).put(float(x)).put(float(y)).put(float(z)).put(yaw));
@@ -306,7 +339,8 @@ void Server::kill(Client& c, const char* reason) {
     }
     // Инструменты и броня остаются, меч и блоки теряются.
     for (int i = 0; i < kSlots; ++i)
-        if (isBlockItem(c.items[i]) || c.items[i] == items::Stew || c.items[i] == items::Sword2 || c.items[i] == items::Sword3)
+        if (isBlockItem(c.items[i]) || (c.items[i] >= items::Stew && c.items[i] <= items::Bomb) ||
+            c.items[i] == items::Sword2 || c.items[i] == items::Sword3)
             c.items[i] = items::None, c.count[i] = 0;
     c.lastHitBy = -1;
     c.health = 0;
@@ -322,7 +356,7 @@ bool Server::give(Client& c, Item item, int amount) {
     int items[kSlots], count[kSlots];
     std::copy(c.items, c.items + kSlots, items);
     std::copy(c.count, c.count + kSlots, count);
-    const int stack = isBlockItem(item) ? 64 : item == items::Stew ? 8 : 1;
+    const int stack = isBlockItem(item) || item == items::Arrows ? 64 : item == items::Stew || item == items::Bomb ? 8 : 1;
     for (int pass = 0; pass < 2; ++pass)
         for (int i = 0; i < kSlots && amount > 0; ++i) {
             const bool fits = pass == 0 ? items[i] == item && stack > 1 : items[i] == items::None;
@@ -355,6 +389,7 @@ void Server::handle(Client& c, const std::vector<uint8_t>& message) {
         case Msg::Place: onPlace(c, r); break;
         case Msg::Attack: onAttack(c, r); break;
         case Msg::Buy: onBuy(c, r); break;
+        case Msg::Chat: onChat(c, r); break;
         case Msg::Use: onUse(c, r); break;
         default: c.conn->close(); break;
     }
@@ -362,7 +397,7 @@ void Server::handle(Client& c, const std::vector<uint8_t>& message) {
 
 void Server::onHello(Client& c, Reader& r) {
     const auto version = r.get<uint16_t>();
-    const std::string name = r.str();
+    const std::string name = r.str(), password = r.str();
     auto refuse = [&](const char* why) {
         c.conn->send(Writer(Msg::Refused).str(why));
         c.conn->pump();
@@ -370,6 +405,7 @@ void Server::onHello(Client& c, Reader& r) {
     };
     if (version != kProtocolVersion) return refuse("Версии игры и сервера не совпадают");
     if (!r.ok) return c.conn->close();
+    if (password != config_.password) return refuse("Неверный пароль");
     int size[kTeams] = {}, id = 0, total = 0;
     for (auto& o : clients_)
         if (o->joined) ++size[o->team], ++total;
@@ -417,6 +453,21 @@ void Server::onMove(Client& c, Reader& r) {
                             Player::fits(c.pos[0], c.pos[1] + 0.02, c.pos[2], h, *world_);
         if (tooFast || inWall) return teleport(c, c.pos[0], c.pos[1], c.pos[2], yaw);
     }
+    // Опора нужна хотя бы на 0,6 блока ниже. Кто дольше двух секунд висит и почти не
+    // опустился, тот летает: возвращаем на последнее твёрдое место.
+    if (c.life == Life::Alive) {
+        if (!Player::fits(p[0], p[1] - 0.6, p[2], 0.6, *world_)) {
+            c.airTicks = 0;
+            std::copy(p, p + 3, c.groundPos);
+        } else if (++c.airTicks > 45 && c.groundPos[1] - p[1] < 5) {
+            return teleport(c, c.groundPos[0], c.groundPos[1], c.groundPos[2], yaw);
+        }
+    }
+    moved(c, p, flags);
+}
+
+void Server::moved(Client& c, const double p[3], uint8_t flags) {
+    const double dy = p[1] - c.pos[1];
     std::copy(p, p + 3, c.pos);
     c.flags = flags & (kOnGround | kSneaking | kSprinting);
     if (dy > 0) c.fall = 0;
@@ -443,14 +494,25 @@ void Server::onBreak(Client& c, Reader& r, bool finish) {
     const bool waited = speed > 0 && double(now_ - c.breakingSince) >= 0.7 / speed - 3;
     const bool ok = active(c) && isSolid(b) && started && waited && arenaCanBreak(x, y, z) &&
                     eyeDistance(c.pos, x + 0.5, y + 0.5, z + 0.5) < 6.5;
-    const int beacon = isBeacon(b) ? b - blocks::Beacon : -1;
-    if (!ok || beacon == c.team) {
-        if (beacon == c.team) notice("Это ваш маяк", &c);
+    if (!ok) return sendBlock(c, x, y, z);
+    if (!breakBlock(c, x, y, z)) {
+        notice("Это ваш маяк", &c);
         return sendBlock(c, x, y, z);
     }
     c.breaking[1] = -1;
-    if (beacon >= 0) putOut(beacon, c.name + " гасит маяк " + kTeamPlural[beacon] + "!");
-    else setBlock(x, y, z, blocks::Air);
+}
+
+bool Server::breakBlock(Client& c, int x, int y, int z) {
+    const Block b = world_->blockAt(x, y, z);
+    if (isBeacon(b)) {
+        const int team = b - blocks::Beacon;
+        if (team == c.team) return false;
+        putOut(team, c.name + " гасит маяк " + kTeamPlural[team] + "!");
+        return true;
+    }
+    setBlock(x, y, z, blocks::Air);
+    sound(Sound::Break, x + 0.5, y + 0.5, z + 0.5, c.id);
+    return true;
 }
 
 void Server::onPlace(Client& c, Reader& r) {
@@ -469,45 +531,237 @@ void Server::onPlace(Client& c, Reader& r) {
     c.selfDirty = true;
     if (!ok) return sendBlock(c, x, y, z);
     setBlock(x, y, z, c.items[slot]);
+    sound(Sound::Place, x + 0.5, y + 0.5, z + 0.5, c.id);
     if (--c.count[slot] == 0) c.items[slot] = items::None;
 }
 
 void Server::onAttack(Client& c, Reader& r) {
     Client* v = find(r.get<uint8_t>());
     if (!r.ok) return c.conn->close();
-    if (!v || v == &c || !active(c) || !active(*v) || v->team == c.team) return;
-    if (now_ < v->hurtUntil || now_ < v->safeUntil) return;
+    if (v) strike(c, *v);
+}
+
+void Server::strike(Client& c, Client& v) {
+    if (&v == &c || !active(c) || !active(v) || v.team == c.team) return;
+    if (now_ < v.hurtUntil || now_ < v.safeUntil) return;
     // До ближайшей точки тела, с запасом на задержку сети.
-    const double y = std::clamp(c.pos[1] + Player::kEyeHeight, v->pos[1], v->pos[1] + Player::kHeight);
-    if (eyeDistance(c.pos, v->pos[0], y, v->pos[2]) > 4.3) return;
+    const double y = std::clamp(c.pos[1] + Player::kEyeHeight, v.pos[1], v.pos[1] + Player::kHeight);
+    if (eyeDistance(c.pos, v.pos[0], y, v.pos[2]) > 4.3) return;
     c.safeUntil = 0;  // напал - защита после возрождения снята
 
-    float damage = attackDamage(c.items[c.slot]) + (teams_[c.team].sharp ? 1 : 0);
-    damage *= kArmor[v->armor] * (teams_[v->team].guard ? 0.88f : 1);
-    v->lastHitBy = c.id;
-    v->lastHitAt = now_;
-    double dx = v->pos[0] - c.pos[0], dz = v->pos[2] - c.pos[2];
+    double dx = v.pos[0] - c.pos[0], dz = v.pos[2] - c.pos[2];
     const double len = std::hypot(dx, dz);
     if (len > 1e-3) dx /= len, dz /= len;
     else dx = std::sin(c.yaw), dz = -std::cos(c.yaw);
-    v->conn->send(Writer(Msg::Knock).put(float(dx)).put(float(dz)).put(uint8_t((c.flags & kSprinting) != 0)));
-    v->fall = 0;
-    hurt(*v, damage, "погибает");
+    knock(v, dx, dz, (c.flags & kSprinting) != 0);
+    sound(Sound::Hit, v.pos[0], v.pos[1] + 1, v.pos[2]);
+    damage(v, c.id, attackDamage(c.items[c.slot]) + (teams_[c.team].sharp ? 1 : 0));
+}
+
+void Server::knock(Client& v, double dx, double dz, bool strong) {
+    v.fall = 0;
+    v.airTicks = 0;
+    if (v.bot) return v.bot->body.knock(dx, dz, strong);
+    v.conn->send(Writer(Msg::Knock).put(float(dx)).put(float(dz)).put(uint8_t(strong)));
+}
+
+void Server::push(Client& v, double x, double y, double z) {
+    v.fall = 0;
+    v.airTicks = 0;
+    if (v.bot) v.bot->body.vel[0] += x, v.bot->body.vel[1] += y, v.bot->body.vel[2] += z;
+    else v.conn->send(Writer(Msg::Push).put(float(x)).put(float(y)).put(float(z)));
+}
+
+void Server::damage(Client& v, int byId, float amount) {
+    v.lastHitBy = byId;
+    v.lastHitAt = now_;
+    hurt(v, amount * kArmor[v.armor] * (teams_[v.team].guard ? 0.88f : 1), "погибает");
+}
+
+// --- лук и гремучки
+
+int Server::countItem(const Client& c, Item item) const {
+    int n = 0;
+    for (int i = 0; i < kSlots; ++i)
+        if (c.items[i] == item) n += c.count[i];
+    return n;
+}
+
+void Server::take(Client& c, Item item, int n) {
+    for (int i = 0; i < kSlots && n > 0; ++i) {
+        if (c.items[i] != item) continue;
+        const int k = std::min(n, c.count[i]);
+        n -= k;
+        if ((c.count[i] -= k) == 0) c.items[i] = items::None;
+    }
+    c.selfDirty = true;
 }
 
 void Server::onUse(Client& c, Reader& r) {
-    const int slot = r.get<uint8_t>();
-    if (!r.ok || slot >= kSlots) return c.conn->close();
-    if (!active(c) || c.items[slot] != items::Stew || c.health >= kMaxHealth || now_ < c.stewAt) return;
-    c.stewAt = now_ + kStewPause;
-    c.health = std::min(kMaxHealth, c.health + 6);
-    if (--c.count[slot] == 0) c.items[slot] = items::None;
-    c.selfDirty = true;
+    const int slot = r.get<uint8_t>(), charge = r.get<uint8_t>();
+    const float yaw = r.get<float>(), pitch = r.get<float>();
+    if (!r.ok || slot >= kSlots || !std::isfinite(yaw) || !std::isfinite(pitch)) return c.conn->close();
+    if (!active(c)) return;
+    c.yaw = yaw;
+    c.pitch = std::clamp(pitch, -1.6f, 1.6f);
+    switch (c.items[slot]) {
+        case items::Stew:
+            if (c.health >= kMaxHealth || now_ < c.stewAt) return;
+            c.stewAt = now_ + kStewPause;
+            c.health = std::min(kMaxHealth, c.health + 6);
+            take(c, items::Stew, 1);
+            break;
+        case items::Bomb:
+            if (now_ - c.shotAt < 8) return;
+            c.shotAt = now_;
+            take(c, items::Bomb, 1);
+            launch(c, EntityKind::Bomb, 0.75);
+            break;
+        case items::Bow: {
+            // Натянуть лук быстрее, чем прошло времени с прошлого выстрела, нельзя.
+            const int draw = int(std::min<int64_t>({charge, kFullDraw, now_ - c.shotAt + 2}));
+            if (draw < 4 || !countItem(c, items::Arrows)) return;
+            c.shotAt = now_;
+            take(c, items::Arrows, 1);
+            const double t = double(draw) / kFullDraw;
+            launch(c, EntityKind::Arrow, 3 * (t * t + 2 * t) / 3);
+            break;
+        }
+        default: break;
+    }
 }
+
+void Server::launch(Client& c, EntityKind kind, double speed) {
+    if (entities_.size() >= 200) return;
+    const double dir[3] = {std::sin(c.yaw) * std::cos(c.pitch), std::sin(c.pitch), -std::cos(c.yaw) * std::cos(c.pitch)};
+    Entity e{};
+    e.kind = kind;
+    for (int i = 0; i < 3; ++i) e.pos[i] = c.pos[i], e.vel[i] = dir[i] * speed;
+    e.pos[1] += Player::kEyeHeight - 0.1;
+    e.owner = c.id;
+    e.team = c.team;
+    e.left = kind == EntityKind::Bomb ? kFuse : 10 * kSecond;
+    entities_.push_back(e);
+    c.safeUntil = 0;
+    sound(kind == EntityKind::Bomb ? Sound::Throw : Sound::Shoot, e.pos[0], e.pos[1], e.pos[2]);
+}
+
+void Server::tickEntities() {
+    std::vector<Entity> blasts;
+    for (Entity& e : entities_) {
+        --e.left;
+        if (e.stuck) continue;
+        const double length = std::sqrt(e.vel[0] * e.vel[0] + e.vel[1] * e.vel[1] + e.vel[2] * e.vel[2]);
+        if (length > 1e-6) {
+            const double dir[3] = {e.vel[0] / length, e.vel[1] / length, e.vel[2] / length};
+            const auto hit = raycast(*world_, e.pos, dir, length);
+            double travel = hit ? hit->distance : length;
+            if (e.kind == EntityKind::Arrow) {
+                Client* target = nullptr;
+                for (auto& c : clients_) {
+                    if (!c->joined || !active(*c) || c->team == e.team) continue;
+                    const double d = rayHitsBody(e.pos, dir, c->pos, Player::kHeight, 0.2, travel);
+                    if (d >= 0) travel = d, target = c.get();
+                }
+                if (target) {
+                    e.left = 0;
+                    if (now_ >= target->hurtUntil && now_ >= target->safeUntil) {
+                        const double flat = std::max(std::hypot(dir[0], dir[2]), 1e-3);
+                        knock(*target, dir[0] / flat, dir[2] / flat, false);
+                        sound(Sound::Hit, target->pos[0], target->pos[1] + 1, target->pos[2]);
+                        damage(*target, e.owner, float(std::ceil(length * 2)));
+                        if (phase_ != Phase::Playing) return;  // это был последний соперник
+                    }
+                    continue;
+                }
+                for (int i = 0; i < 3; ++i) e.pos[i] += dir[i] * travel;
+                if (hit) e.stuck = true, e.left = std::min(e.left, 3 * kSecond);
+            } else {
+                // Гремучка отскакивает от блоков и катится.
+                travel = std::max(0.0, travel - (hit ? 0.02 : 0));
+                for (int i = 0; i < 3; ++i) e.pos[i] += dir[i] * travel;
+                if (hit)
+                    for (int i = 0; i < 3; ++i) e.vel[i] *= hit->normal[i] ? -0.35 : 0.7;
+            }
+        }
+        const bool arrow = e.kind == EntityKind::Arrow;
+        for (double& v : e.vel) v *= arrow ? 0.99 : 0.98;
+        e.vel[1] -= arrow ? 0.05 : 0.04;
+        if (e.pos[1] < -5) e.left = 0, e.kind = EntityKind::Arrow;  // улетела в пустоту
+        if (!arrow && e.kind == EntityKind::Bomb && e.left <= 0) blasts.push_back(e);
+    }
+    std::erase_if(entities_, [](const Entity& e) { return e.left <= 0; });
+    for (const Entity& e : blasts)
+        if (phase_ == Phase::Playing) explode(e);
+}
+
+void Server::explode(const Entity& bomb) {
+    const double* p = bomb.pos;
+    sound(Sound::Boom, p[0], p[1], p[2]);
+    // Ломает только поставленное игроками. Кирпич выдерживает, сланец почти.
+    for (int y = int(std::floor(p[1])) - 3; y <= int(p[1]) + 3; ++y)
+        for (int z = int(std::floor(p[2])) - 3; z <= int(std::floor(p[2])) + 3; ++z)
+            for (int x = int(std::floor(p[0])) - 3; x <= int(std::floor(p[0])) + 3; ++x) {
+                const Block b = world_->blockAt(x, y, z);
+                if (!isSolid(b) || isBeacon(b) || b == blocks::Brick || !arenaCanBreak(x, y, z)) continue;
+                const double d = std::sqrt(std::pow(x + 0.5 - p[0], 2) + std::pow(y + 0.5 - p[1], 2) + std::pow(z + 0.5 - p[2], 2));
+                const double radius = b == blocks::Slate ? 1.5 : 2.6 + 0.6 * double(random() % 100) / 100;
+                if (d < radius) setBlock(x, y, z, blocks::Air);
+            }
+    for (size_t i = 0; i < clients_.size(); ++i) {
+        Client& c = *clients_[i];
+        if (!c.joined || !active(c)) continue;
+        const double v[3] = {c.pos[0] - p[0], c.pos[1] + 0.9 - p[1], c.pos[2] - p[2]};
+        const double d = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        if (d > 5) continue;
+        const bool enemy = c.team != bomb.team, own = c.id == bomb.owner;
+        if (enemy && now_ < c.safeUntil) continue;
+        const double force = 1.1 * (1 - d / 5), k = force / std::max(d, 0.3);
+        push(c, v[0] * k, std::min(v[1] * k + 0.35 * force, 0.95), v[2] * k);
+        if (enemy) damage(c, bomb.owner, float(9 * (1 - d / 5)));
+        else if (own) hurt(c, float(3 * (1 - d / 5)), "подрывается");  // на своей гремучке можно подпрыгнуть
+        if (phase_ != Phase::Playing) return;
+    }
+}
+
+void Server::checkTraps() {
+    for (int t = 0; t < kTeams; ++t) {
+        if (!teams_[t].trap || !teams_[t].beacon) continue;
+        for (auto& c : clients_) {
+            if (!c->joined || !active(*c) || c->team == t || toSpot(c->pos, teamBeacon(t)) > 8) continue;
+            teams_[t].trap = false;
+            c->slowUntil = now_ + 8 * kSecond;
+            c->selfDirty = true;
+            const Spot s = teamBeacon(t);
+            sound(Sound::Trap, s.x + 0.5, s.y + 0.5, s.z + 0.5);
+            notice("Вы попали в ловушку", c.get());
+            for (auto& o : clients_)
+                if (o->joined && o->inMatch && o->team == t) notice("Ловушка сработала: " + c->name + " у маяка!", o.get());
+            break;
+        }
+    }
+}
+
+// --- чат
+
+void Server::onChat(Client& c, Reader& r) {
+    const std::string raw = r.str();
+    if (!r.ok) return c.conn->close();
+    if (c.chatBudget < 1) return notice("Не так быстро", &c);
+    c.chatBudget -= 1;
+    const std::string text = cleanText(raw, 160);
+    if (!text.empty()) notice(c.name + ": " + text);
+}
+
+// --- лавка
 
 void Server::onBuy(Client& c, Reader& r) {
     const auto offer = r.get<Offer>();
     if (!r.ok || offer >= Offer::Count) return c.conn->close();
+    buy(c, offer);
+}
+
+void Server::buy(Client& c, Offer offer) {
     if (!active(c) || toSpot(c.pos, teamShop(c.team)) > 7) return;
     const OfferInfo& info = kOffers[int(offer)];
     if (c.resources[info.resource] < info.price)
@@ -555,12 +809,16 @@ void Server::onBuy(Client& c, Reader& r) {
         case Offer::Armor1: ok = armor(1); break;
         case Offer::Armor2: ok = armor(2); break;
         case Offer::Stew: ok = stack(Stew, 1); break;
+        case Offer::Bow: ok = upgrade({}, {Bow}, Bow); break;
+        case Offer::Arrows: ok = stack(Arrows, 8); break;
+        case Offer::Bomb: ok = stack(Bomb, 1); break;
+        case Offer::TeamTrap: ok = once(team.trap, "ловушка у маяка"); break;
         case Offer::TeamSharp: ok = once(team.sharp, "острые мечи"); break;
         case Offer::TeamGuard: ok = once(team.guard, "прочная броня"); break;
         case Offer::TeamForge: ok = once(team.forge, "быстрый горн"); break;
         case Offer::Count: break;
     }
-    if (ok) c.resources[info.resource] -= info.price;
+    if (ok) c.resources[info.resource] -= info.price, sound(Sound::Buy, c.pos[0], c.pos[1] + 1, c.pos[2], c.id);
     c.selfDirty = true;
 }
 
@@ -627,6 +885,7 @@ void Server::sendSelf(Client& c) {
     w.put(uint8_t(c.team)).put(c.life).put(uint8_t(std::ceil(std::max(c.health, 0.f)))).put(uint8_t(c.armor));
     for (int i = 0; i < kSlots; ++i) w.put(c.items[i]).put(uint8_t(c.count[i]));
     for (const int n : c.resources) w.put(uint16_t(std::min(n, 65535)));
+    w.put(uint8_t(now_ < c.slowUntil));
     c.conn->send(w);
 }
 
@@ -639,6 +898,22 @@ void Server::sendPlayers() {
         if (now_ < c->hurtUntil) flags |= kHurt;
         w.put(c->id).put(float(c->pos[0])).put(float(c->pos[1])).put(float(c->pos[2]));
         w.put(c->yaw).put(c->pitch).put(flags).put(c->items[c->slot]);
+    }
+    broadcast(w);
+}
+
+void Server::sound(Sound kind, double x, double y, double z, int who) {
+    broadcast(Writer(Msg::Sound).put(kind).put(uint8_t(who)).put(float(x)).put(float(y)).put(float(z)));
+}
+
+void Server::sendEntities() {
+    if (entities_.empty() && !hadEntities_) return;
+    hadEntities_ = !entities_.empty();
+    Writer w(Msg::Entities);
+    for (const Entity& e : entities_) {
+        w.put(e.kind);
+        for (const double v : e.pos) w.put(float(v));
+        for (const double v : e.vel) w.put(e.stuck ? float(v) * 1e-3f : float(v));
     }
     broadcast(w);
 }

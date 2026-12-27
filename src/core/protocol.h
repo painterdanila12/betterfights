@@ -8,7 +8,7 @@
 
 // Сообщение: длина (2 байта), тип (1 байт), поля подряд. Порядок байт little-endian,
 // он совпадает на всех процессорах, для которых мы собираем игру.
-constexpr uint16_t kProtocolVersion = 1;
+constexpr uint16_t kProtocolVersion = 2;
 constexpr uint16_t kDefaultPort = 4517;
 constexpr int kMaxPlayers = 16;
 
@@ -17,10 +17,17 @@ enum class Msg : uint8_t {
     Hello, Move, StartBreak, FinishBreak, Place, Attack, Buy, Use,
     // сервер -> игрок
     Welcome, Blocks, Roster, Players, Self, State, Teleport, Knock, Generators, Notice, Refused,
+    // добавлено во второй версии
+    Chat, Entities, Sound, Push,
 };
 
 enum class Phase : uint8_t { Waiting, Countdown, Playing, Ended };
 enum class Life : uint8_t { Alive, Dead, Spectator };
+
+enum class EntityKind : uint8_t { Arrow, Bomb };
+enum class Sound : uint8_t { Break, Place, Hit, Shoot, Throw, Boom, BeaconOut, Buy, Pickup, Trap, Win, Hurt, Step, Count };
+constexpr uint8_t kNobody = 255;
+constexpr int kFullDraw = 20;  // тиков до полного натяжения лука
 
 enum PlayerFlags : uint8_t { kOnGround = 1, kSneaking = 2, kSprinting = 4, kVisible = 8, kHurt = 16 };
 

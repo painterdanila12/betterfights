@@ -39,6 +39,10 @@ public:
     std::vector<FinishedMesh> takeMeshes() { return std::exchange(ready_, {}); }
     std::vector<ChunkPos> takeUnloaded() { return std::exchange(unloaded_, {}); }
 
+    // Чанки, которые менял игрок: для сохранения на диск и загрузки до первого update().
+    std::vector<std::pair<ChunkPos, ChunkRef>> editedChunks() const;
+    void restore(ChunkPos pos, ChunkRef blocks) { edited_[pos] = std::move(blocks); }
+
     bool isLoaded(int x, int y, int z) const;
     Block blockAt(int x, int y, int z) const;
 

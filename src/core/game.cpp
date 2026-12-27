@@ -92,6 +92,24 @@ void Game::hitBlock(const RayHit& hit, bool restart) {
     }
 }
 
+double rayHitsBody(const double from[3], const double dir[3], const double pos[3], double height, double grow, double reach) {
+    const double half = Player::kHalfWidth + grow;
+    const double lo[3] = {pos[0] - half, pos[1] - grow, pos[2] - half};
+    const double hi[3] = {pos[0] + half, pos[1] + height + grow, pos[2] + half};
+    double enter = 0, leave = reach;
+    for (int a = 0; a < 3; ++a) {
+        if (std::abs(dir[a]) < 1e-9) {
+            if (from[a] < lo[a] || from[a] > hi[a]) return -1;
+            continue;
+        }
+        double t0 = (lo[a] - from[a]) / dir[a], t1 = (hi[a] - from[a]) / dir[a];
+        if (t0 > t1) std::swap(t0, t1);
+        enter = std::max(enter, t0);
+        leave = std::min(leave, t1);
+    }
+    return enter <= leave ? enter : -1;
+}
+
 // Игрок под прицелом, если он ближе блока и до него можно дотянуться.
 const Rival* Game::aimedRival() const {
     double eye[3], dir[3], best = kAttackReach;
@@ -100,21 +118,8 @@ const Rival* Game::aimedRival() const {
     if (const auto hit = target(1)) best = std::min(best, hit->distance);
     const Rival* found = nullptr;
     for (const Rival& r : rivals) {
-        const double half = Player::kHalfWidth + 0.1;
-        const double lo[3] = {r.pos[0] - half, r.pos[1] - 0.1, r.pos[2] - half};
-        const double hi[3] = {r.pos[0] + half, r.pos[1] + r.height + 0.1, r.pos[2] + half};
-        double enter = 0, leave = best;
-        for (int a = 0; a < 3; ++a) {
-            if (std::abs(dir[a]) < 1e-9) {
-                if (eye[a] < lo[a] || eye[a] > hi[a]) leave = -1;
-                continue;
-            }
-            double t0 = (lo[a] - eye[a]) / dir[a], t1 = (hi[a] - eye[a]) / dir[a];
-            if (t0 > t1) std::swap(t0, t1);
-            enter = std::max(enter, t0);
-            leave = std::min(leave, t1);
-        }
-        if (enter <= leave) best = enter, found = &r;
+        const double d = rayHitsBody(eye, dir, r.pos, r.height, 0.1, best);
+        if (d >= 0) best = d, found = &r;
     }
     return found;
 }
@@ -163,7 +168,7 @@ void Game::use(bool click) {
     if (!isBlockItem(item)) {
         Action a{Action::Use};
         a.slot = slot;
-        if (click && item == items::Stew) actions.push_back(a);
+        if (click && (item == items::Stew || item == items::Bomb)) actions.push_back(a);
         return;
     }
     const auto hit = target(1);
@@ -179,7 +184,33 @@ void Game::use(bool click) {
     if (!infinite && --count[slot] == 0) hotbar[slot] = items::None;
 }
 
+// Лук натягивается, пока держат кнопку, и стреляет, когда её отпустили.
+bool Game::bow(const GameInput& in) {
+    const bool ready = hotbar[slot] == items::Bow && std::find(hotbar, hotbar + kSlots, items::Arrows) != hotbar + kSlots;
+    if (!ready || (draw_ > 0 && drawSlot_ != slot)) {
+        draw_ = 0;
+        return hotbar[slot] == items::Bow;
+    }
+    if (in.useHeld || in.useClicks > 0) {
+        drawSlot_ = slot;
+        draw_ = std::min(draw_ + 1, kFullDraw);
+    } else if (draw_ > 0) {
+        Action a{Action::Shoot};
+        a.slot = slot;
+        a.charge = draw_;
+        if (draw_ >= 4) actions.push_back(a);
+        draw_ = 0;
+    }
+    return true;
+}
+
 void Game::tick(const GameInput& in) {
+    if (canAct && bow(in)) {
+        attack(in);
+        PlayerInput walk = in;
+        if (draw_ > 0) walk.forward *= 0.3f, walk.right *= 0.3f, walk.sprint = false;
+        return player.tick(walk, world);
+    }
     if (canAct) {
         if (placeDelay_ > 0) --placeDelay_;
         for (int i = 0; i < in.useClicks; ++i) use(true);

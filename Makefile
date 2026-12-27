@@ -10,10 +10,10 @@ endif
 APP   := build/VoxelGame.app
 BIN   := $(APP)/Contents/MacOS/VoxelGame
 LIBS  := -framework Cocoa -framework Metal -framework MetalKit -framework QuartzCore \
-         -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers
+         -framework CoreText -framework AVFAudio -framework ImageIO -framework UniformTypeIdentifiers
 
 CORE  := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/core/*.cpp))
-SERVE := build/obj/server/server.o
+SERVE := build/obj/server/server.o build/obj/server/bots.o
 MAC   := $(patsubst src/%.cpp,build/obj/%.o,$(wildcard src/mac/*.cpp)) \
          $(patsubst src/%.mm,build/obj/%.o,$(wildcard src/mac/*.mm))
 TESTS := build/test_core build/test_match

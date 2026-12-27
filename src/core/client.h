@@ -24,11 +24,13 @@ struct RemotePlayer {
 // Сторона игрока в матче: принимает состояние с сервера и отправляет действия.
 class MatchClient {
 public:
-    MatchClient(std::unique_ptr<Connection> connection, const std::string& name, int viewRadius);
+    MatchClient(std::unique_ptr<Connection> connection, const std::string& name, int viewRadius,
+                const std::string& password = "");
 
     void update();                    // каждый кадр: сеть и загрузка мира
     void tick(const GameInput& in);   // 20 раз в секунду
     void buy(Offer offer);
+    void say(const std::string& text);
     bool nearShop() const;
     bool connected() const { return connection_->open(); }
     bool ready() const { return id_ >= 0 && loaded_; }
@@ -49,6 +51,24 @@ public:
         std::string text;
         std::chrono::steady_clock::time_point at;
     };
+    struct Entity {
+        EntityKind kind;
+        float pos[3], vel[3];
+    };
+    struct Heard {
+        Sound sound;
+        double pos[3];
+    };
+    struct Blast {
+        double pos[3];
+        std::chrono::steady_clock::time_point at;
+        bool beacon;
+    };
+    std::vector<Entity> entities;
+    std::vector<Heard> heard;  // звуки с прошлого кадра, забирает тот, кто их играет
+    std::deque<Blast> blasts;
+    std::string hint;          // подсказка, пока ждём игроков
+
     int id() const { return id_; }
     int team = 0, health = 20, armor = 0;
     Life life = Life::Alive;
@@ -63,6 +83,7 @@ public:
 
 private:
     void handle(const std::vector<uint8_t>& message);
+    void hear(Sound s, double x, double y, double z) { heard.push_back({s, {x, y, z}}); }
 
     std::unique_ptr<Connection> connection_;
     World world_;

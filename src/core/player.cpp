@@ -139,6 +139,7 @@ void Player::tick(const PlayerInput& in, const World& world) {
 
     double f = in.forward * kInputScale, r = in.right * kInputScale;
     if (sneaking) f *= kSneakFactor, r *= kSneakFactor;
+    if (slowed) f *= 0.5, r *= 0.5;
     const double len = std::hypot(f, r);
     if (len > 1) f /= len, r /= len;
     double accel;
@@ -169,4 +170,11 @@ void Player::tick(const PlayerInput& in, const World& world) {
     eyeHeight_ += ((sneaking ? kSneakEyeHeight : kEyeHeight) - eyeHeight_) * 0.5;
     const double fov = (flying ? 1.1 : 1.0) * (sprinting ? 1.15 : 1.0);
     fov_ += (fov - fov_) * 0.5;
+}
+
+void Player::knock(double dx, double dz, bool strong) {
+    const double push = strong ? 0.9 : 0.4;
+    vel[0] = vel[0] / 2 + dx * push;
+    vel[2] = vel[2] / 2 + dz * push;
+    vel[1] = std::min(vel[1] / 2 + 0.4, 0.4) + (strong ? 0.1 : 0);
 }

@@ -10,7 +10,8 @@ constexpr Item Sword1 = 64, Sword2 = 65, Sword3 = 66;
 constexpr Item Pick1 = 67, Pick2 = 68;
 constexpr Item Axe1 = 69, Axe2 = 70;
 constexpr Item Shears = 71, Stew = 72;
-constexpr Item Count = 73;
+constexpr Item Bow = 73, Arrows = 74, Bomb = 75;
+constexpr Item Count = 76;
 }  // namespace items
 
 constexpr bool isBlockItem(Item i) { return i > 0 && i < 64; }
@@ -18,7 +19,8 @@ constexpr bool isBlockItem(Item i) { return i > 0 && i < 64; }
 constexpr const char* itemName(Item i) {
     if (i < blocks::Count) return i ? kBlocks[i].name : "";
     constexpr const char* names[] = {"Деревянный меч", "Латунный меч", "Рубиновый меч", "Кирка",   "Крепкая кирка",
-                                     "Топор",          "Крепкий топор", "Ножницы",       "Похлёбка"};
+                                     "Топор",          "Крепкий топор", "Ножницы",       "Похлёбка",
+                                     "Лук",            "Стрелы",       "Гремучка"};
     return i >= 64 && i < items::Count ? names[i - 64] : "";
 }
 
@@ -53,7 +55,7 @@ constexpr const char* kResourceNames[kResources] = {"медь", "латунь", 
 
 enum class Offer : uint8_t {
     Felt, Amber, Slate, Brick, Sword2, Sword3, Shears, Pick1, Pick2, Axe1, Axe2, Armor1, Armor2, Stew,
-    TeamSharp, TeamGuard, TeamForge, Count
+    Bow, Arrows, Bomb, TeamSharp, TeamGuard, TeamForge, TeamTrap, Count
 };
 
 struct OfferInfo {
@@ -77,7 +79,11 @@ constexpr OfferInfo kOffers[int(Offer::Count)] = {
     {"Латунная броня", Brass, 14},
     {"Рубиновая броня", Ruby, 6},
     {"Похлёбка: +6 здоровья", Brass, 3},
+    {"Лук", Brass, 12},
+    {"Стрелы ×8", Brass, 2},
+    {"Гремучка", Brass, 5},
     {"Команде: острые мечи", Opal, 5},
     {"Команде: прочная броня", Opal, 4},
     {"Команде: быстрый горн", Opal, 3},
+    {"Команде: ловушка у маяка", Opal, 1},
 };

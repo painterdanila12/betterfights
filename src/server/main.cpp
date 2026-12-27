@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <thread>
 
 #include "server.h"
@@ -16,7 +17,13 @@ int main(int argc, char** argv) {
         const bool more = i + 1 < argc;
         if (!std::strcmp(argv[i], "--port") && more) config.port = uint16_t(std::atoi(argv[++i]));
         else if (!std::strcmp(argv[i], "--min-players") && more) config.minPlayers = std::max(1, std::atoi(argv[++i]));
-        else return std::printf("voxel-server [--port 4517] [--min-players 2]\n"), 1;
+        else if (!std::strcmp(argv[i], "--bots") && more) config.bots = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--password-file") && more) {
+            // Не аргументом: список процессов видят все пользователи компьютера.
+            std::ifstream file(argv[++i]);
+            if (!std::getline(file, config.password)) return std::fprintf(stderr, "Не читается файл с паролем\n"), 1;
+        }
+        else return std::printf("voxel-server [--port 4517] [--min-players 2] [--bots 0] [--password-file файл]\n"), 1;
     }
     std::signal(SIGINT, [](int) { stopping = true; });
     std::signal(SIGTERM, [](int) { stopping = true; });

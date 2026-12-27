@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../core/arena.h"
+#include "../core/game.h"
 #include "../core/net.h"
 #include "../core/player.h"
 #include "../core/world.h"
@@ -16,6 +17,8 @@ struct ServerConfig {
     bool localOnly = false;
     int minPlayers = 2;
     int countdown = 10 * 20;  // тиков
+    int bots = 0;
+    std::string password;  // пусто: пускаем всех
 };
 
 // Сервер режима «Маяки». Все решения о блоках, уроне и покупках принимает он.
@@ -32,7 +35,22 @@ public:
     void debugGive(int id, Resource r, int amount);
 
 private:
+    struct Bot {
+        Player body;
+        bool raiding = false, fenced = false;
+        int strikeIn = 0, placeIn = 0, dodge = 0, still = 0, side = 1;
+        int dig[3] = {0, -1, 0};
+        double digProgress = 0;
+        int goal = -1;  // чей маяк идём гасить
+    };
+    struct Entity {
+        EntityKind kind;
+        double pos[3], vel[3];
+        int owner, team, left;  // left: сколько тиков осталось
+        bool stuck = false;
+    };
     struct Client {
+        std::unique_ptr<Bot> bot;
         std::unique_ptr<Connection> conn;
         int64_t since = 0;
         bool joined = false, inMatch = false;
@@ -47,6 +65,10 @@ private:
         bool synced = true;  // игрок подтвердил последний перенос
         double fall = 0;
         int moveBudget = 0;
+        int airTicks = 0;
+        double groundPos[3] = {0, 0, 0};  // где в последний раз стоял на опоре
+        double chatBudget = 3;
+        int64_t slowUntil = 0, shotAt = 0;
 
         float health = 20;
         int slot = 0;
@@ -63,7 +85,7 @@ private:
     };
     struct Team {
         bool playing = false, beacon = true;
-        bool sharp = false, guard = false, forge = false;
+        bool sharp = false, guard = false, forge = false, trap = false;
     };
     using Key = std::tuple<int, int, int>;
 
@@ -75,6 +97,28 @@ private:
     void onAttack(Client& c, Reader& r);
     void onBuy(Client& c, Reader& r);
     void onUse(Client& c, Reader& r);
+    void onChat(Client& c, Reader& r);
+
+    void moved(Client& c, const double to[3], uint8_t flags);
+    void strike(Client& c, Client& v);
+    void knock(Client& v, double dx, double dz, bool strong);
+    void push(Client& v, double x, double y, double z);
+    void damage(Client& victim, int byId, float amount);
+    void buy(Client& c, Offer offer);
+    bool breakBlock(Client& c, int x, int y, int z);  // false: свой маяк
+    void launch(Client& c, EntityKind kind, double speed);
+    void tickEntities();
+    void explode(const Entity& bomb);
+    void checkTraps();
+    void addBots();
+    void tickBot(Client& c);
+    bool botWalk(Client& c, double mx, double mz, PlayerInput& in);
+    bool botDig(Client& c, int x, int y, int z);
+    void botRoute(const Client& c, int team, double along, double side, double& mx, double& mz) const;
+    int countItem(const Client& c, Item item) const;
+    void take(Client& c, Item item, int n);
+    void sound(Sound s, double x, double y, double z, int who = kNobody);
+    void sendEntities();
 
     void toWaiting();
     void startMatch();
@@ -107,6 +151,10 @@ private:
     std::vector<std::unique_ptr<Client>> clients_;
     std::map<Key, Block> changed_;  // чем мир отличается от исходной карты
     Team teams_[kTeams];
+    std::vector<Entity> entities_;
+    bool hadEntities_ = false;
+    uint32_t random_ = 2463534242u;
+    uint32_t random() { return random_ ^= random_ << 13, random_ ^= random_ >> 17, random_ ^= random_ << 5; }
     std::vector<int> stock_, progress_;  // по генераторам
     Phase phase_ = Phase::Waiting;
     int64_t now_ = 0, phaseStart_ = 0;

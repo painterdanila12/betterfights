@@ -212,3 +212,10 @@ Block World::blockAt(int x, int y, int z) const {
     if (it == chunks_.end() || !it->second.blocks) return blocks::Air;
     return it->second.blocks->blocks[size_t(blockIndex(x & kChunkMask, y & kChunkMask, z & kChunkMask))];
 }
+
+std::vector<std::pair<ChunkPos, ChunkRef>> World::editedChunks() const {
+    std::vector<std::pair<ChunkPos, ChunkRef>> out(edited_.begin(), edited_.end());
+    for (const auto& [pos, entry] : chunks_)
+        if (entry.edited) out.emplace_back(pos, entry.blocks);
+    return out;
+}

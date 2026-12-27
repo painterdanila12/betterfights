@@ -5,7 +5,8 @@
 
 using Clock = std::chrono::steady_clock;
 
-MatchClient::MatchClient(std::unique_ptr<Connection> connection, const std::string& name, int viewRadius)
+MatchClient::MatchClient(std::unique_ptr<Connection> connection, const std::string& name, int viewRadius,
+                         const std::string& password)
     : connection_(std::move(connection)),
       world_(viewRadius, 0, WorldOptions{generateArenaChunk, true, true}),
       game_(world_) {
@@ -15,7 +16,7 @@ MatchClient::MatchClient(std::unique_ptr<Connection> connection, const std::stri
     game_.canBreak = arenaCanBreak;
     game_.canPlace = [this](int x, int y, int z) { return phase == Phase::Playing && arenaCanPlace(x, y, z); };
     game_.player.teleport(0.5, kArenaGround + 16, 0.5);
-    connection_->send(Writer(Msg::Hello).put(kProtocolVersion).str(name));
+    connection_->send(Writer(Msg::Hello).put(kProtocolVersion).str(name).str(password));
 }
 
 double MatchClient::remoteAlpha() const {
@@ -30,6 +31,8 @@ bool MatchClient::nearShop() const {
 }
 
 void MatchClient::buy(Offer offer) { connection_->send(Writer(Msg::Buy).put(offer)); }
+
+void MatchClient::say(const std::string& text) { connection_->send(Writer(Msg::Chat).str(text)); }
 
 void MatchClient::update() {
     world_.update(game_.player.pos[0], game_.player.pos[2]);
@@ -63,10 +66,13 @@ void MatchClient::tick(const GameInput& in) {
                                                       : Msg::Use;
         Writer w(type);
         if (a.kind == Action::Attack) w.put(a.id);
-        else if (a.kind == Action::Use) w.put(uint8_t(a.slot));
+        else if (a.kind == Action::Use || a.kind == Action::Shoot) w.put(uint8_t(a.slot)).put(uint8_t(a.charge)).put(p.yaw).put(p.pitch);
         else w.put(int16_t(a.x)).put(int16_t(a.y)).put(int16_t(a.z));
         if (a.kind == Action::Place) w.put(uint8_t(a.slot));
         connection_->send(w);
+        // Свои блоки слышим сразу, не дожидаясь сервера.
+        if (a.kind == Action::Break) hear(Sound::Break, a.x + 0.5, a.y + 0.5, a.z + 0.5);
+        if (a.kind == Action::Place) hear(Sound::Place, a.x + 0.5, a.y + 0.5, a.z + 0.5);
     }
     game_.actions.clear();
     uint8_t flags = 0;
@@ -135,7 +141,7 @@ void MatchClient::handle(const std::vector<uint8_t>& message) {
             if (next != Life::Alive && life == Life::Alive) diedAt = Clock::now();
             life = next;
             const int hp = r.get<uint8_t>();
-            if (hp < health) hurtAt = Clock::now();
+            if (hp < health) hurtAt = Clock::now(), hear(Sound::Hurt, me.pos[0], me.pos[1] + 1, me.pos[2]);
             health = hp;
             armor = r.get<uint8_t>();
             for (int i = 0; i < kSlots; ++i) {
@@ -143,6 +149,7 @@ void MatchClient::handle(const std::vector<uint8_t>& message) {
                 game_.count[i] = r.get<uint8_t>();
             }
             for (int& n : resources) n = r.get<uint16_t>();
+            me.slowed = r.get<uint8_t>();
             const bool alive = life == Life::Alive;
             game_.canAct = alive;
             if (!alive && !me.canFly) me.flying = true;
@@ -165,11 +172,7 @@ void MatchClient::handle(const std::vector<uint8_t>& message) {
         }
         case Msg::Knock: {
             const double dx = r.get<float>(), dz = r.get<float>();
-            const bool strong = r.get<uint8_t>();
-            const double push = strong ? 0.9 : 0.4;
-            me.vel[0] = me.vel[0] / 2 + dx * push;
-            me.vel[2] = me.vel[2] / 2 + dz * push;
-            me.vel[1] = std::min(me.vel[1] / 2 + 0.4, 0.4) + (strong ? 0.1 : 0);
+            me.knock(dx, dz, r.get<uint8_t>());
             break;
         }
         case Msg::Generators:
@@ -179,6 +182,28 @@ void MatchClient::handle(const std::vector<uint8_t>& message) {
         case Msg::Notice:
             notices.push_back({r.str(), Clock::now()});
             if (notices.size() > 6) notices.pop_front();
+            break;
+        case Msg::Entities:
+            entities.resize((message.size() - 1) / 25);
+            for (Entity& e : entities) {
+                e.kind = r.get<EntityKind>();
+                for (float& v : e.pos) v = r.get<float>();
+                for (float& v : e.vel) v = r.get<float>();
+            }
+            break;
+        case Msg::Sound: {
+            const Sound s = r.get<Sound>();
+            const int who = r.get<uint8_t>();
+            const float x = r.get<float>(), y = r.get<float>(), z = r.get<float>();
+            if (s >= Sound::Count) break;
+            if (s == Sound::Boom || s == Sound::BeaconOut) blasts.push_back({{x, y, z}, Clock::now(), s == Sound::BeaconOut});
+            if (blasts.size() > 16) blasts.pop_front();
+            if (who != id_ || (s != Sound::Break && s != Sound::Place)) hear(s, x, y, z);
+            break;
+        }
+        case Msg::Push:
+            for (double& v : me.vel) v += r.get<float>();
+            me.onGround = false;
             break;
         default: break;
     }

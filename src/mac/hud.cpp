@@ -46,7 +46,7 @@ struct Projector {
 };
 
 const char* shortName(Item i) {
-    constexpr const char* names[] = {"Меч", "Меч", "Меч", "Кирка", "Кирка", "Топор", "Топор", "Ножн.", "Суп"};
+    constexpr const char* names[] = {"Меч", "Меч", "Меч", "Кирка", "Кирка", "Топор", "Топор", "Ножн.", "Суп", "Лук", "Стр.", "Грем."};
     return i >= 64 && i < items::Count ? names[i - 64] : "";
 }
 
@@ -69,9 +69,9 @@ void hotbar(Canvas& c, const Game& g) {
             const int level = item == items::Sword3 || item == items::Pick2 || item == items::Axe2 ? Ruby
                               : item == items::Sword2                                              ? Brass
                                                                                                    : Copper;
-            c.rect(x, kY, 34, 30, 8, item == items::Stew ? kCoral : kResourceColors[level]);
+            c.rect(x, kY, 34, 30, 8, item == items::Stew || item == items::Bomb ? kCoral : item == items::Bow ? kResourceColors[Brass] : kResourceColors[level]);
             c.text(x, kY - 3.5f, 10, shortName(item), {0.10f, 0.12f, 0.15f, 1}, 0.5f);
-            if (item == items::Stew) c.text(x + 11, kY - 13, 10, to_string(g.count[i]), kInk, 0.5f);
+            if (item == items::Stew || item == items::Bomb || item == items::Arrows) c.text(x + 11, kY - 13, 10, to_string(g.count[i]), kInk, 0.5f);
         }
     }
     const char* name = itemName(g.hotbar[g.slot]);
@@ -125,7 +125,7 @@ void banner(Canvas& c, const std::string& title, const std::string& sub, simd_fl
 void messages(Canvas& c, const MatchClient& m) {
     switch (m.phase) {
         case Phase::Waiting:
-            banner(c, "Ждём игроков", to_string(m.players.size()) + " из " + to_string(m.minPlayers), kCream);
+            banner(c, "Ждём игроков", to_string(m.players.size()) + " из " + to_string(m.minPlayers) + m.hint, kCream);
             break;
         case Phase::Countdown: banner(c, "Начало через " + to_string(m.secondsLeft), "", kCream); break;
         case Phase::Ended:
@@ -153,7 +153,7 @@ void messages(Canvas& c, const MatchClient& m) {
 }
 
 void shopWindow(Canvas& c, const MatchClient& m, const ShopState& shop) {
-    constexpr float kRow = 24, kWidth = 380;
+    constexpr float kRow = 22, kWidth = 380;
     constexpr int n = int(Offer::Count);
     const float h = kRow * n + 76, mid = c.width / 2, top = c.height / 2 + h / 2 + 24;
     c.rect(mid, top - h / 2, kWidth, h, 18, fade(kInk, 1.1f));
@@ -214,6 +214,11 @@ void drawHud(Canvas& c, const Game& game, const MatchClient* m, const ShopState&
         c.rect(c.width / 2, c.height / 2, 16, 2, 1, fade(kCream, 0.9f));
         c.rect(c.width / 2, c.height / 2, 2, 16, 1, fade(kCream, 0.9f));
     }
+    if (game.drawn() > 0) {  // натяжение лука
+        c.rect(c.width / 2, c.height / 2 - 24, 48, 6, 3, kInk);
+        const float w = std::max(6.f, 48 * float(game.drawn()));
+        c.rect(c.width / 2 - 24 + w / 2, c.height / 2 - 24, w, 6, 3, game.drawn() >= 1 ? kCoral : kCream);
+    }
     hotbar(c, game);
     if (!m) return;
     status(c, *m);
@@ -268,6 +273,39 @@ std::vector<BoxItem> matchBoxes(const MatchClient& m, double alpha, double time)
         out.push_back({simd_make_float4(float(g.at.x + 0.5 - eye[0]), float(g.at.y + 0.6 + 0.1 * std::sin(time * 2) - eye[1]),
                                         float(g.at.z + 0.5 - eye[2]), float(std::fmod(time * 1.5, 2 * M_PI))),
                        simd_make_float4(size, size, size, 0.5f), kResourceColors[g.resource]});
+    }
+
+    auto cube = [&](double x, double y, double z, float size, float yaw, simd_float4 color, float glow) {
+        out.push_back({simd_make_float4(float(x - eye[0]), float(y - eye[1]), float(z - eye[2]), yaw),
+                       simd_make_float4(size, size, size, glow), color});
+    };
+    for (const auto& e : m.entities) {
+        double p[3];
+        for (int i = 0; i < 3; ++i) p[i] = e.pos[i] - e.vel[i] * (1 - k);  // сглаживаем между тиками
+        if (e.kind == EntityKind::Bomb) {
+            const bool blink = std::fmod(time * 5, 1) < 0.5;
+            cube(p[0], p[1] + 0.12, p[2], 0.17f, float(time * 4), blink ? kCream : kCoral, blink ? 1 : 0.2f);
+            cube(p[0], p[1] + 0.33, p[2], 0.05f, float(time * 4), simd_make_float4(0.17f, 0.20f, 0.24f, 1), 0);
+            continue;
+        }
+        const double len = std::max(std::sqrt(double(e.vel[0]) * e.vel[0] + e.vel[1] * e.vel[1] + e.vel[2] * e.vel[2]), 1e-9);
+        for (int i = 0; i < 9; ++i) {
+            const double back = i * 0.075 / len;
+            cube(p[0] - e.vel[0] * back, p[1] - e.vel[1] * back, p[2] - e.vel[2] * back, i == 0 ? 0.045f : 0.028f, 0,
+                 i == 0 ? simd_make_float4(0.17f, 0.20f, 0.24f, 1) : i > 6 ? kCoral : kResourceColors[Brass], 0);
+        }
+    }
+    // Взрыв и гаснущий маяк: разлетающиеся искры, которые быстро уменьшаются.
+    for (const auto& b : m.blasts) {
+        const float t = since(b.at), life = b.beacon ? 1.4f : 0.6f;
+        if (t > life) continue;
+        const float grow = 1 - std::pow(1 - t / life, 3.f);
+        for (int i = 0; i < 40; ++i) {
+            const float h = 1 - 2 * (float(i) + 0.5f) / 40, a = float(i) * 2.39996f, r = std::sqrt(1 - h * h);
+            const float reach = (b.beacon ? 2.f : 3.2f) * grow * (0.7f + 0.3f * float(i % 3));
+            cube(b.pos[0] + r * std::cos(a) * reach, b.pos[1] + h * reach + (b.beacon ? 3 * grow : 0),
+                 b.pos[2] + r * std::sin(a) * reach, 0.2f * (1 - t / life), a, i % 2 ? kCream : kTeamColors[0], 0.9f);
+        }
     }
     return out;
 }
